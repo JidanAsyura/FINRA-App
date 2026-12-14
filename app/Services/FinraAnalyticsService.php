@@ -10,6 +10,7 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class FinraAnalyticsService
 {
@@ -303,7 +304,11 @@ class FinraAnalyticsService
             $query->where('user_id', $userId);
         }
 
-        $years = $query->selectRaw('DISTINCT YEAR(date) as year')
+        $yearExpr = DB::connection()->getDriverName() === 'sqlite'
+            ? "CAST(strftime('%Y', date) AS INTEGER)"
+            : 'YEAR(date)';
+
+        $years = $query->selectRaw("DISTINCT {$yearExpr} as year")
             ->orderByDesc('year')
             ->pluck('year')
             ->filter()
@@ -334,12 +339,16 @@ class FinraAnalyticsService
             $txQuery->where('user_id', $userId);
         }
 
-        $allAnnualRows = $txQuery->selectRaw('
-            YEAR(date) as year,
-            SUM(CASE WHEN type = "income" THEN amount ELSE 0 END) as total_income,
-            SUM(CASE WHEN type = "expense" THEN amount ELSE 0 END) as total_expense,
+        $isSqlite = DB::connection()->getDriverName() === 'sqlite';
+        $yearExpr = $isSqlite ? "CAST(strftime('%Y', date) AS INTEGER)" : 'YEAR(date)';
+        $monthExpr = $isSqlite ? "CAST(strftime('%m', date) AS INTEGER)" : 'MONTH(date)';
+
+        $allAnnualRows = $txQuery->selectRaw("
+            {$yearExpr} as year,
+            SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END) as total_income,
+            SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END) as total_expense,
             COUNT(*) as total_transactions
-        ')
+        ")
             ->groupBy('year')
             ->orderBy('year', 'asc')
             ->get();
@@ -384,11 +393,11 @@ class FinraAnalyticsService
             $monthQuery->where('user_id', $userId);
         }
 
-        $monthlyBreakdown = $monthQuery->selectRaw('
-            MONTH(date) as month_num,
-            SUM(CASE WHEN type = "income" THEN amount ELSE 0 END) as income,
-            SUM(CASE WHEN type = "expense" THEN amount ELSE 0 END) as expense
-        ')
+        $monthlyBreakdown = $monthQuery->selectRaw("
+            {$monthExpr} as month_num,
+            SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END) as income,
+            SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END) as expense
+        ")
             ->groupBy('month_num')
             ->orderBy('month_num', 'asc')
             ->get()
