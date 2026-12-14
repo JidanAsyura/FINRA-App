@@ -260,7 +260,8 @@
         chatInput.value = '';
         scrollToBottom();
 
-        // 2. Show typing indicator
+        // 2. Move typing indicator below latest user message and show it
+        messagesContainer.appendChild(typingIndicator);
         typingIndicator.classList.remove('hidden');
         submitBtn.disabled = true;
         scrollToBottom();
