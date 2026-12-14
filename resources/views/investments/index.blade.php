@@ -1224,8 +1224,9 @@
             factorRadarChart.destroy();
         }
 
-        const isDark = document.documentElement.classList.contains('dark') || true;
-        const gridColor = 'rgba(255, 255, 255, 0.1)';
+        const isLight = document.documentElement.classList.contains('light');
+        const gridColor = isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.1)';
+        const labelColor = isLight ? '#1e293b' : '#94a3b8';
         const pointColor = '#6366f1';
 
         factorRadarChart = new Chart(ctx, {
@@ -1254,7 +1255,7 @@
                         angleLines: { color: gridColor },
                         grid: { color: gridColor },
                         pointLabels: {
-                            color: '#94a3b8',
+                            color: labelColor,
                             font: { size: 10, weight: 'bold' }
                         },
                         ticks: {
