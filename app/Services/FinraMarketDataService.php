@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Exception;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -33,15 +34,59 @@ class FinraMarketDataService
     }
 
     /**
-     * Fetch fresh market data from external APIs with resilient fallbacks.
+     * Fetch fresh market data from external APIs concurrently with resilient fallbacks.
      *
      * @return array<string, mixed>
      */
     protected function fetchFreshMarketData(): array
     {
-        $fx = $this->fetchExchangeRates();
-        $crypto = $this->fetchCryptoPrices();
-        $idx = $this->fetchIdxData();
+        $yahooTickers = [
+            'composite' => ['^JKSE', 'IHSG (Indeks Harga Saham Gabungan)', 7250.0],
+            'BBCA' => ['BBCA.JK', 'Bank Central Asia (BBCA)', 10100.0],
+            'BBRI' => ['BBRI.JK', 'Bank Rakyat Indonesia (BBRI)', 4950.0],
+            'BMRI' => ['BMRI.JK', 'Bank Mandiri (BMRI)', 6850.0],
+            'TLKM' => ['TLKM.JK', 'Telkom Indonesia (TLKM)', 2950.0],
+            'ASII' => ['ASII.JK', 'Astra International (ASII)', 4800.0],
+            'UNVR' => ['UNVR.JK', 'Unilever Indonesia (UNVR)', 2100.0],
+            'ADRO' => ['ADRO.JK', 'Adaro Energy (ADRO)', 2850.0],
+            'INDF' => ['INDF.JK', 'Indofood Sukses Makmur (INDF)', 6200.0],
+            'GOTO' => ['GOTO.JK', 'GoTo Gojek Tokopedia (GOTO)', 82.0],
+        ];
+
+        // Run all external API calls concurrently so page load never stalls on sequential timeouts.
+        $responses = Http::pool(function ($pool) use ($yahooTickers) {
+            $calls = [
+                $pool->as('fx')->timeout(3)->get('https://open.er-api.com/v6/latest/USD'),
+                $pool->as('crypto')->timeout(3)
+                    ->withHeaders(['User-Agent' => 'FINRA-Finance-Assistant/1.0'])
+                    ->get('https://api.coingecko.com/api/v3/simple/price', [
+                        'ids' => 'bitcoin,ethereum,solana',
+                        'vs_currencies' => 'idr,usd',
+                        'include_24hr_change' => 'true',
+                    ]),
+            ];
+
+            foreach ($yahooTickers as $key => [$symbol]) {
+                $encoded = urlencode($symbol);
+                $calls[] = $pool->as("yahoo_{$key}")->timeout(3)
+                    ->withHeaders([
+                        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                    ])
+                    ->get("https://query1.finance.yahoo.com/v8/finance/chart/{$encoded}?interval=1d&range=5d");
+            }
+
+            return $calls;
+        });
+
+        $fx = $this->parseExchangeRatesResponse($responses['fx'] ?? null);
+        $crypto = $this->parseCryptoResponse($responses['crypto'] ?? null);
+        $stocks = [];
+        foreach ($yahooTickers as $key => [$symbol, $name, $fallback]) {
+            $stocks[$key] = $this->parseYahooResponse($responses["yahoo_{$key}"] ?? null, $symbol, $name, $fallback);
+        }
+        $composite = $stocks['composite'];
+        unset($stocks['composite']);
+
         $gold = $this->computeGoldPrice($fx['usd_idr'] ?? 16200);
 
         return [
@@ -55,22 +100,24 @@ class FinraMarketDataService
             ],
             'fx' => $fx,
             'gold' => $gold,
-            'idx' => $idx,
+            'idx' => [
+                'composite' => $composite,
+                'stocks' => $stocks,
+            ],
             'crypto' => $crypto,
         ];
     }
 
     /**
-     * Fetch exchange rates (USD/IDR, EUR/IDR, SGD/IDR).
+     * Parse pooled exchange rates response with fallback.
      *
      * @return array<string, mixed>
      */
-    protected function fetchExchangeRates(): array
+    protected function parseExchangeRatesResponse(mixed $response): array
     {
         $defaultUsd = 16250.0;
         try {
-            $response = Http::timeout(4)->get('https://open.er-api.com/v6/latest/USD');
-            if ($response->successful()) {
+            if ($response instanceof Response && $response->successful()) {
                 $rates = $response->json()['rates'] ?? [];
                 $usdIdr = (float) ($rates['IDR'] ?? $defaultUsd);
                 $eurToUsd = (float) ($rates['EUR'] ?? 0.92);
@@ -123,22 +170,14 @@ class FinraMarketDataService
     }
 
     /**
-     * Fetch crypto prices from CoinGecko Free API.
+     * Parse pooled CoinGecko crypto prices response with fallback.
      *
      * @return array<string, mixed>
      */
-    protected function fetchCryptoPrices(): array
+    protected function parseCryptoResponse(mixed $response): array
     {
         try {
-            $response = Http::timeout(4)
-                ->withHeaders(['User-Agent' => 'FINRA-Finance-Assistant/1.0'])
-                ->get('https://api.coingecko.com/api/v3/simple/price', [
-                    'ids' => 'bitcoin,ethereum,solana',
-                    'vs_currencies' => 'idr,usd',
-                    'include_24hr_change' => 'true',
-                ]);
-
-            if ($response->successful()) {
+            if ($response instanceof Response && $response->successful()) {
                 $data = $response->json();
 
                 return [
@@ -178,55 +217,14 @@ class FinraMarketDataService
     }
 
     /**
-     * Fetch IDX Composite index (IHSG) and top bluechip stocks.
+     * Parse pooled Yahoo Finance ticker response with fallback.
      *
      * @return array<string, mixed>
      */
-    protected function fetchIdxData(): array
-    {
-        $ihsg = $this->fetchSingleYahooTicker('^JKSE', 'IHSG (Indeks Harga Saham Gabungan)', 7250.0);
-        $bbca = $this->fetchSingleYahooTicker('BBCA.JK', 'Bank Central Asia (BBCA)', 10100.0);
-        $bbri = $this->fetchSingleYahooTicker('BBRI.JK', 'Bank Rakyat Indonesia (BBRI)', 4950.0);
-        $bmri = $this->fetchSingleYahooTicker('BMRI.JK', 'Bank Mandiri (BMRI)', 6850.0);
-        $tlkm = $this->fetchSingleYahooTicker('TLKM.JK', 'Telkom Indonesia (TLKM)', 2950.0);
-        $asii = $this->fetchSingleYahooTicker('ASII.JK', 'Astra International (ASII)', 4800.0);
-        $unvr = $this->fetchSingleYahooTicker('UNVR.JK', 'Unilever Indonesia (UNVR)', 2100.0);
-        $adro = $this->fetchSingleYahooTicker('ADRO.JK', 'Adaro Energy (ADRO)', 2850.0);
-        $indf = $this->fetchSingleYahooTicker('INDF.JK', 'Indofood Sukses Makmur (INDF)', 6200.0);
-        $goto = $this->fetchSingleYahooTicker('GOTO.JK', 'GoTo Gojek Tokopedia (GOTO)', 82.0);
-
-        return [
-            'composite' => $ihsg,
-            'stocks' => [
-                'BBCA' => $bbca,
-                'BBRI' => $bbri,
-                'BMRI' => $bmri,
-                'TLKM' => $tlkm,
-                'ASII' => $asii,
-                'UNVR' => $unvr,
-                'ADRO' => $adro,
-                'INDF' => $indf,
-                'GOTO' => $goto,
-            ],
-        ];
-    }
-
-    /**
-     * Fetch single Yahoo ticker with fallback.
-     *
-     * @return array<string, mixed>
-     */
-    protected function fetchSingleYahooTicker(string $symbol, string $name, float $fallbackPrice): array
+    protected function parseYahooResponse(mixed $response, string $symbol, string $name, float $fallbackPrice): array
     {
         try {
-            $encodedSymbol = urlencode($symbol);
-            $response = Http::timeout(3)
-                ->withHeaders([
-                    'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                ])
-                ->get("https://query1.finance.yahoo.com/v8/finance/chart/{$encodedSymbol}?interval=1d&range=5d");
-
-            if ($response->successful()) {
+            if ($response instanceof Response && $response->successful()) {
                 $meta = $response->json()['chart']['result'][0]['meta'] ?? [];
                 $price = (float) ($meta['regularMarketPrice'] ?? $fallbackPrice);
                 $prev = (float) ($meta['chartPreviousClose'] ?? $price);

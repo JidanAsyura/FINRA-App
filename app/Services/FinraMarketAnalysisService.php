@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Exception;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 class FinraMarketAnalysisService
@@ -27,8 +28,14 @@ class FinraMarketAnalysisService
         // 2. Generate Asset Destination Matrix
         $recommendationMatrix = $this->generateAllocationRecommendations($quotes, $sentiment);
 
-        // 3. Generate AI Narrative Commentary (Local Engine + Optional Gemini fallback)
-        $aiCommentary = $this->generateAiCommentary($quotes, $sentiment, $recommendationMatrix);
+        // 3. Generate AI Narrative Commentary (Cached 5 minutes to avoid slow Gemini calls on every page load)
+        $commentaryCacheKey = 'finra_market_ai_commentary_v1';
+        if ($forceRefresh) {
+            Cache::forget($commentaryCacheKey);
+        }
+        $aiCommentary = Cache::remember($commentaryCacheKey, 300, function () use ($quotes, $sentiment, $recommendationMatrix) {
+            return $this->generateAiCommentary($quotes, $sentiment, $recommendationMatrix);
+        });
 
         return [
             'market_data' => $quotes,
