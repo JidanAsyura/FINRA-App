@@ -43,7 +43,14 @@ return [
 
     'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),
-        'model' => env('GEMINI_MODEL', 'gemini-flash-latest'),
+        'model' => env('GEMINI_MODEL') ?: 'gemini-flash-lite-latest',
+        'fallback_models' => [
+            'gemini-flash-lite-latest',
+            'gemini-3.5-flash-lite',
+            'gemini-3.1-flash-lite',
+            'gemini-flash-latest',
+            'gemini-3.5-flash',
+        ],
     ],
 
 ];

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id" class="h-full bg-slate-950 text-slate-100">
+<html lang="id" class="min-h-full bg-slate-950 text-slate-100">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -39,7 +39,7 @@
         }
     </style>
 </head>
-<body class="h-full flex items-center justify-center p-4 bg-slate-950 selection:bg-emerald-500 selection:text-white relative overflow-hidden">
+<body class="min-h-screen flex items-center justify-center p-4 py-10 bg-slate-950 selection:bg-emerald-500 selection:text-white relative overflow-x-hidden overflow-y-auto">
 
     <!-- Floating Theme Toggle in Top-Right -->
     <div class="fixed top-5 right-5 z-50">
@@ -49,10 +49,12 @@
     </div>
 
     <!-- Atmospheric background glowing orbs -->
-    <div class="absolute -top-40 -right-40 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
-    <div class="absolute -bottom-40 -left-40 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
+    <div class="fixed inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
+        <div class="absolute -top-40 -right-40 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl"></div>
+        <div class="absolute -bottom-40 -left-40 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl"></div>
+    </div>
 
-    <div class="w-full max-w-md space-y-6 relative z-10 animate-fade-in my-8">
+    <div class="w-full max-w-md space-y-6 relative z-10 animate-fade-in my-4">
 
         <!-- App Brand Header -->
         <div class="text-center space-y-2">
@@ -75,9 +77,16 @@
         <!-- Main Card -->
         <div class="glass-card p-7 sm:p-8 rounded-3xl shadow-2xl border border-white/10 space-y-6">
 
+            @if(session('error'))
+                <div class="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2.5">
+                    <i class="fa-solid fa-circle-exclamation shrink-0"></i>
+                    <span>{{ session('error') }}</span>
+                </div>
+            @endif
+
             <!-- 1. Google OAuth Quick Register -->
-            <div>
-                <a href="{{ route('auth.google') }}" class="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm shadow-lg shadow-white/5 transition-all duration-200 active:scale-[0.98]">
+            <div class="space-y-2">
+                <a href="{{ route('auth.google') }}" class="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm border border-slate-200/80 shadow-lg shadow-white/5 transition-all duration-200 active:scale-[0.98]">
                     <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24">
                         <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
                         <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
@@ -86,6 +95,11 @@
                     </svg>
                     <span>Daftar Cepat dengan Google</span>
                 </a>
+                @if(isset($googleConfigured) && ! $googleConfigured)
+                    <p class="text-[11px] text-amber-400/90 text-center">
+                        Login Google memerlukan <code class="font-mono">GOOGLE_CLIENT_ID</code> &amp; <code class="font-mono">GOOGLE_CLIENT_SECRET</code> di <code class="font-mono">.env</code>.
+                    </p>
+                @endif
             </div>
 
             <!-- Divider -->
@@ -100,10 +114,10 @@
                 @csrf
 
                 <div>
-                    <label class="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Nama Lengkap</label>
+                    <label for="name" class="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Nama Lengkap</label>
                     <div class="relative">
                         <i class="fa-regular fa-user absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                        <input type="text" name="name" value="{{ old('name') }}" required placeholder="Alex Pratama" class="w-full pl-11 pr-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm">
+                        <input id="name" type="text" name="name" value="{{ old('name') }}" required autocomplete="name" placeholder="Alex Pratama" class="w-full pl-11 pr-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm">
                     </div>
                     @error('name')
                         <p class="text-rose-400 text-xs mt-1">{{ $message }}</p>
@@ -111,10 +125,10 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Email</label>
+                    <label for="email" class="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Email</label>
                     <div class="relative">
                         <i class="fa-regular fa-envelope absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                        <input type="email" name="email" value="{{ old('email') }}" required placeholder="nama@email.com" class="w-full pl-11 pr-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm">
+                        <input id="email" type="email" name="email" value="{{ old('email') }}" required autocomplete="email" placeholder="nama@email.com" class="w-full pl-11 pr-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm">
                     </div>
                     @error('email')
                         <p class="text-rose-400 text-xs mt-1">{{ $message }}</p>
@@ -122,10 +136,13 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Kata Sandi (Min. 8 Karakter)</label>
+                    <label for="password" class="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Kata Sandi (Min. 8 Karakter)</label>
                     <div class="relative">
                         <i class="fa-solid fa-lock absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                        <input type="password" name="password" required placeholder="••••••••" class="w-full pl-11 pr-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm">
+                        <input id="password" type="password" name="password" required autocomplete="new-password" placeholder="••••••••" class="w-full pl-11 pr-11 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm">
+                        <button type="button" onclick="togglePasswordVisibility('password', this)" class="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-1 transition" aria-label="Tampilkan kata sandi">
+                            <i class="fa-regular fa-eye text-xs"></i>
+                        </button>
                     </div>
                     @error('password')
                         <p class="text-rose-400 text-xs mt-1">{{ $message }}</p>
@@ -133,10 +150,13 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Konfirmasi Kata Sandi</label>
+                    <label for="password_confirmation" class="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Konfirmasi Kata Sandi</label>
                     <div class="relative">
-                        <i class="fa-solid fa-lock-check absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                        <input type="password" name="password_confirmation" required placeholder="••••••••" class="w-full pl-11 pr-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm">
+                        <i class="fa-solid fa-shield-halved absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                        <input id="password_confirmation" type="password" name="password_confirmation" required autocomplete="new-password" placeholder="••••••••" class="w-full pl-11 pr-11 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm">
+                        <button type="button" onclick="togglePasswordVisibility('password_confirmation', this)" class="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-1 transition" aria-label="Tampilkan konfirmasi kata sandi">
+                            <i class="fa-regular fa-eye text-xs"></i>
+                        </button>
                     </div>
                 </div>
 
@@ -157,6 +177,17 @@
     </div>
 
     <script>
+        function togglePasswordVisibility(inputId, button) {
+            const input = document.getElementById(inputId);
+            const icon = button.querySelector('i');
+            if (!input || !icon) {
+                return;
+            }
+            const isHidden = input.type === 'password';
+            input.type = isHidden ? 'text' : 'password';
+            icon.className = isHidden ? 'fa-regular fa-eye-slash text-xs' : 'fa-regular fa-eye text-xs';
+        }
+
         function toggleAuthTheme() {
             const isLight = document.documentElement.classList.contains('light');
             const newTheme = isLight ? 'dark' : 'light';

@@ -3,13 +3,13 @@
 namespace App\Services;
 
 use Exception;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class FinraMarketAnalysisService
 {
     public function __construct(
-        protected FinraMarketDataService $marketDataService
+        protected FinraMarketDataService $marketDataService,
+        protected FinraGeminiService $geminiService,
     ) {}
 
     /**
@@ -198,8 +198,8 @@ class FinraMarketAnalysisService
     protected function generateAiCommentary(array $quotes, array $sentiment, array $recommendations): string
     {
         // Check if Gemini API key exists in environment
-        $geminiKey = env('GEMINI_API_KEY');
-        if (! empty($geminiKey)) {
+        $geminiKey = $this->geminiService->apiKey();
+        if ($geminiKey !== null) {
             $geminiResponse = $this->callGeminiApi($geminiKey, $quotes, $sentiment);
             if (! empty($geminiResponse)) {
                 return $geminiResponse;
@@ -236,17 +236,7 @@ class FinraMarketAnalysisService
                 .'Bitcoin IDR: Rp '.($quotes['crypto']['btc']['price_idr'] ?? 1400000000).', '
                 .'BI-Rate: '.($quotes['macro']['bi_rate'] ?? 6.0).'%. '
                 .'Berikan rekomendasi konkret kemana investor ritel sebaiknya mengalokasikan uangnya saat ini.';
-            $response = Http::withOptions([
-                'force_ip_resolve' => 'v4',
-                'connect_timeout' => 10,
-                'curl' => [
-                    CURLOPT_RESOLVE => [
-                        'generativelanguage.googleapis.com:443:172.217.114.4',
-                        'generativelanguage.googleapis.com:443:172.217.119.4',
-                        'generativelanguage.googleapis.com:443:172.217.112.4',
-                    ],
-                ],
-            ])->timeout(20)->post("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={$apiKey}", [
+            $result = $this->geminiService->generateContent([
                 'contents' => [
                     [
                         'parts' => [
@@ -254,13 +244,10 @@ class FinraMarketAnalysisService
                         ],
                     ],
                 ],
-            ]);
+            ], 20, 'Gemini Market Analysis', $apiKey);
 
-            if ($response->successful()) {
-                $candidates = $response->json()['candidates'] ?? [];
-                if (! empty($candidates[0]['content']['parts'][0]['text'])) {
-                    return trim($candidates[0]['content']['parts'][0]['text']);
-                }
+            if ($result !== null) {
+                return $result['text'];
             }
         } catch (Exception $e) {
             Log::info('Gemini API call skipped: '.$e->getMessage());

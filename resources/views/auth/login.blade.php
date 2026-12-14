@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id" class="h-full bg-slate-950 text-slate-100">
+<html lang="id" class="min-h-full bg-slate-950 text-slate-100">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -39,7 +39,7 @@
         }
     </style>
 </head>
-<body class="h-full flex items-center justify-center p-4 bg-slate-950 selection:bg-emerald-500 selection:text-white relative overflow-hidden">
+<body class="min-h-screen flex items-center justify-center p-4 py-10 bg-slate-950 selection:bg-emerald-500 selection:text-white relative overflow-x-hidden overflow-y-auto">
 
     <!-- Floating Theme Toggle in Top-Right -->
     <div class="fixed top-5 right-5 z-50">
@@ -49,8 +49,10 @@
     </div>
 
     <!-- Atmospheric background glowing orbs -->
-    <div class="absolute -top-40 -left-40 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
-    <div class="absolute -bottom-40 -right-40 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
+    <div class="fixed inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
+        <div class="absolute -top-40 -left-40 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl"></div>
+        <div class="absolute -bottom-40 -right-40 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl"></div>
+    </div>
 
     <div class="w-full max-w-md space-y-6 relative z-10 animate-fade-in">
 
@@ -91,8 +93,8 @@
             @endif
 
             <!-- 1. Google OAuth Social Login Button -->
-            <div>
-                <a href="{{ route('auth.google') }}" class="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm shadow-lg shadow-white/5 transition-all duration-200 active:scale-[0.98]">
+            <div class="space-y-2">
+                <a href="{{ route('auth.google') }}" class="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm border border-slate-200/80 shadow-lg shadow-white/5 transition-all duration-200 active:scale-[0.98]">
                     <!-- Google SVG Icon -->
                     <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24">
                         <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -102,6 +104,11 @@
                     </svg>
                     <span>Lanjutkan dengan Google</span>
                 </a>
+                @if(isset($googleConfigured) && ! $googleConfigured)
+                    <p class="text-[11px] text-amber-400/90 text-center">
+                        Login Google memerlukan <code class="font-mono">GOOGLE_CLIENT_ID</code> &amp; <code class="font-mono">GOOGLE_CLIENT_SECRET</code> di <code class="font-mono">.env</code>.
+                    </p>
+                @endif
             </div>
 
             <!-- Divider -->
@@ -116,10 +123,10 @@
                 @csrf
 
                 <div>
-                    <label class="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Email</label>
+                    <label for="email" class="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">Email</label>
                     <div class="relative">
                         <i class="fa-regular fa-envelope absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                        <input type="email" name="email" value="{{ old('email') }}" required placeholder="nama@email.com" class="w-full pl-11 pr-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm">
+                        <input id="email" type="email" name="email" value="{{ old('email') }}" required autocomplete="email" placeholder="nama@email.com" class="w-full pl-11 pr-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm">
                     </div>
                     @error('email')
                         <p class="text-rose-400 text-xs mt-1">{{ $message }}</p>
@@ -128,11 +135,14 @@
 
                 <div>
                     <div class="flex items-center justify-between mb-1.5">
-                        <label class="block text-xs font-semibold text-slate-300 uppercase tracking-wider">Kata Sandi</label>
+                        <label for="password" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider">Kata Sandi</label>
                     </div>
                     <div class="relative">
                         <i class="fa-solid fa-lock absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                        <input type="password" name="password" required placeholder="••••••••" class="w-full pl-11 pr-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm">
+                        <input id="password" type="password" name="password" required autocomplete="current-password" placeholder="••••••••" class="w-full pl-11 pr-11 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm">
+                        <button type="button" onclick="togglePasswordVisibility('password', this)" class="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-1 transition" aria-label="Tampilkan kata sandi">
+                            <i class="fa-regular fa-eye text-xs"></i>
+                        </button>
                     </div>
                     @error('password')
                         <p class="text-rose-400 text-xs mt-1">{{ $message }}</p>
@@ -141,7 +151,7 @@
 
                 <div class="flex items-center justify-between text-xs">
                     <label class="flex items-center gap-2 cursor-pointer text-slate-300">
-                        <input type="checkbox" name="remember" class="rounded border-white/20 text-emerald-500 focus:ring-0">
+                        <input type="checkbox" name="remember" value="1" {{ old('remember') ? 'checked' : '' }} class="rounded border-white/20 text-emerald-500 focus:ring-0">
                         <span>Ingat saya</span>
                     </label>
                 </div>
@@ -167,6 +177,17 @@
     </div>
 
     <script>
+        function togglePasswordVisibility(inputId, button) {
+            const input = document.getElementById(inputId);
+            const icon = button.querySelector('i');
+            if (!input || !icon) {
+                return;
+            }
+            const isHidden = input.type === 'password';
+            input.type = isHidden ? 'text' : 'password';
+            icon.className = isHidden ? 'fa-regular fa-eye-slash text-xs' : 'fa-regular fa-eye text-xs';
+        }
+
         function toggleAuthTheme() {
             const isLight = document.documentElement.classList.contains('light');
             const newTheme = isLight ? 'dark' : 'light';

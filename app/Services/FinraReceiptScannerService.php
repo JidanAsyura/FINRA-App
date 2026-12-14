@@ -4,11 +4,14 @@ namespace App\Services;
 
 use App\Models\TransactionCategory;
 use Carbon\Carbon;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class FinraReceiptScannerService
 {
+    public function __construct(
+        protected FinraGeminiService $geminiService,
+    ) {}
+
     /**
      * Scan and parse a receipt image using Gemini Vision API.
      *
@@ -26,20 +29,13 @@ class FinraReceiptScannerService
             }
         }
 
-        $apiKey = config('services.gemini.api_key') ?: env('GEMINI_API_KEY');
-        if (empty($apiKey)) {
+        $apiKey = $this->geminiService->apiKey();
+        if ($apiKey === null) {
             return [
                 'success' => false,
                 'message' => 'API Key Gemini belum dikonfigurasi di file .env',
             ];
         }
-
-        $candidateModels = [
-            'gemini-3.5-flash',
-            'gemini-flash-latest',
-            'gemini-pro-latest',
-            'gemini-3-flash-preview',
-        ];
 
         $categoriesList = TransactionCategory::pluck('name')->implode(', ');
 
@@ -105,58 +101,42 @@ EOT;
             ],
         ];
 
-        foreach ($candidateModels as $model) {
-            try {
-                $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
-                $response = Http::withOptions([
-                    'force_ip_resolve' => 'v4',
-                    'connect_timeout' => 12,
-                    'curl' => [
-                        CURLOPT_RESOLVE => [
-                            'generativelanguage.googleapis.com:443:172.217.114.4',
-                            'generativelanguage.googleapis.com:443:172.217.119.4',
-                            'generativelanguage.googleapis.com:443:172.217.112.4',
-                        ],
-                    ],
-                ])->timeout(30)->post($url, $body);
+        try {
+            $result = $this->geminiService->generateContent($body, 30, 'Gemini Receipt Scan', $apiKey);
 
-                if ($response->successful()) {
-                    $rawText = $response->json('candidates.0.content.parts.0.text') ?? '';
-                    $cleanJson = trim(preg_replace('/^```(?:json)?\s*|\s*```$/i', '', trim($rawText)));
-                    $data = json_decode($cleanJson, true);
+            if ($result !== null) {
+                $cleanJson = trim(preg_replace('/^```(?:json)?\s*|\s*```$/i', '', $result['text']));
+                $data = json_decode($cleanJson, true);
 
-                    if (is_array($data) && isset($data['success'])) {
-                        if ($data['success'] && ! empty($data['amount'])) {
-                            // Find matching category ID
-                            $matchedCat = null;
-                            if (! empty($data['category_name'])) {
-                                $matchedCat = TransactionCategory::where('name', 'like', "%{$data['category_name']}%")->first();
-                            }
-                            if (! $matchedCat) {
-                                $matchedCat = TransactionCategory::where('name', 'like', '%Makanan%')->first()
-                                    ?? TransactionCategory::where('type', 'expense')->first();
-                            }
-
-                            $data['category_id'] = $matchedCat?->id;
-                            $data['category_name'] = $matchedCat?->name ?? 'Pengeluaran';
-                            $data['amount'] = (float) $data['amount'];
-                            $data['amount_formatted'] = 'Rp '.number_format($data['amount'], 0, ',', '.');
-                            $data['date'] = ! empty($data['date']) ? $data['date'] : Carbon::now()->toDateString();
-                            $data['model_used'] = $model;
-
-                            return $data;
+                if (is_array($data) && isset($data['success'])) {
+                    if ($data['success'] && ! empty($data['amount'])) {
+                        // Find matching category ID
+                        $matchedCat = null;
+                        if (! empty($data['category_name'])) {
+                            $matchedCat = TransactionCategory::where('name', 'like', "%{$data['category_name']}%")->first();
+                        }
+                        if (! $matchedCat) {
+                            $matchedCat = TransactionCategory::where('name', 'like', '%Makanan%')->first()
+                                ?? TransactionCategory::where('type', 'expense')->first();
                         }
 
-                        if (! $data['success']) {
-                            return $data;
-                        }
+                        $data['category_id'] = $matchedCat?->id;
+                        $data['category_name'] = $matchedCat?->name ?? 'Pengeluaran';
+                        $data['amount'] = (float) $data['amount'];
+                        $data['amount_formatted'] = 'Rp '.number_format($data['amount'], 0, ',', '.');
+                        $data['date'] = ! empty($data['date']) ? $data['date'] : Carbon::now()->toDateString();
+                        $data['model_used'] = $result['model'];
+
+                        return $data;
                     }
-                } else {
-                    Log::warning("Gemini Receipt Scan ({$model}) failed: ".$response->status().' - '.$response->body());
+
+                    if (! $data['success']) {
+                        return $data;
+                    }
                 }
-            } catch (\Throwable $e) {
-                Log::error("Gemini Receipt Scan ({$model}) Exception: ".$e->getMessage());
             }
+        } catch (\Throwable $e) {
+            Log::error('Gemini Receipt Scan Exception: '.$e->getMessage());
         }
 
         return [

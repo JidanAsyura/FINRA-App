@@ -198,7 +198,10 @@
                     <div class="pt-2 border-t border-white/5 flex items-center justify-between">
                         <div class="flex items-center gap-2.5 overflow-hidden">
                             @if(Auth::user()->avatar)
-                                <img src="{{ Auth::user()->avatar }}" alt="Avatar" class="w-8 h-8 rounded-xl object-cover shrink-0 border border-white/10">
+                                <img src="{{ Auth::user()->avatar }}" alt="Avatar" referrerpolicy="no-referrer" onerror="this.onerror=null; this.classList.add('hidden'); this.nextElementSibling?.classList.remove('hidden');" class="w-8 h-8 rounded-xl object-cover shrink-0 border border-white/10">
+                                <div class="hidden w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center font-bold text-xs shrink-0 font-mono">
+                                    {{ strtoupper(substr(Auth::user()->name, 0, 2)) }}
+                                </div>
                             @else
                                 <div class="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center font-bold text-xs shrink-0 font-mono">
                                     {{ strtoupper(substr(Auth::user()->name, 0, 2)) }}

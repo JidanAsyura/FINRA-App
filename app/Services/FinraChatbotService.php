@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\ChatMessage;
 use App\Models\FinancialGoal;
 use App\Models\User;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class FinraChatbotService
@@ -15,6 +14,7 @@ class FinraChatbotService
         protected FinraForecastService $forecastService,
         protected FinraBudgetRecommendationService $budgetService,
         protected FinraMarketAnalysisService $marketAnalysisService,
+        protected FinraGeminiService $geminiService,
     ) {}
 
     /**
@@ -130,8 +130,8 @@ class FinraChatbotService
     protected function generateResponse(string $prompt, array $context, array $history = [], ?User $user = null): array
     {
         // 1. Try Google Gemini API if configured
-        $apiKey = config('services.gemini.api_key') ?: env('GEMINI_API_KEY');
-        if (! empty($apiKey)) {
+        $apiKey = $this->geminiService->apiKey();
+        if ($apiKey !== null) {
             $geminiResponse = $this->queryGemini($prompt, $context, $history, $user, $apiKey);
             if ($geminiResponse) {
                 return $geminiResponse;
@@ -153,15 +153,6 @@ class FinraChatbotService
     {
         try {
             $userName = $user?->name ?? 'Pengguna FINRA';
-            $configuredModel = config('services.gemini.model', 'gemini-3.5-flash-lite');
-            // Prioritize fast, high-availability models with generous free quotas
-            $candidateModels = array_unique(array_filter([
-                $configuredModel,
-                'gemini-3.5-flash-lite',
-                'gemini-3.5-flash',
-                'gemini-flash-latest',
-                'gemini-3.1-flash-lite',
-            ]));
 
             $incomeFmt = number_format($context['income'], 0, ',', '.');
             $expenseFmt = number_format($context['expense'], 0, ',', '.');
@@ -243,53 +234,28 @@ EOT;
                 ],
             ];
 
-            $httpOptions = [
-                'force_ip_resolve' => 'v4',
-                'connect_timeout' => 12,
-                'curl' => [
-                    CURLOPT_RESOLVE => [
-                        'generativelanguage.googleapis.com:443:172.217.114.4',
-                        'generativelanguage.googleapis.com:443:172.217.119.4',
-                        'generativelanguage.googleapis.com:443:172.217.112.4',
-                        'generativelanguage.googleapis.com:443:172.217.118.4',
-                        'generativelanguage.googleapis.com:443:172.217.115.4',
+            $result = $this->geminiService->generateContent([
+                'system_instruction' => [
+                    'parts' => [
+                        ['text' => $systemInstruction],
                     ],
                 ],
-            ];
+                'contents' => $contents,
+                'generationConfig' => [
+                    'temperature' => 0.7,
+                    'maxOutputTokens' => 1500,
+                ],
+            ], 35, 'Gemini Chat API', $apiKey);
 
-            foreach ($candidateModels as $model) {
-                $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
-
-                $response = Http::withOptions($httpOptions)->timeout(35)->post($url, [
-                    'system_instruction' => [
-                        'parts' => [
-                            ['text' => $systemInstruction],
-                        ],
+            if ($result !== null) {
+                return [
+                    'text' => $result['text'],
+                    'suggestions' => [
+                        'Bagaimana simulasi skenario keuangan lainnya?',
+                        'Berapa persen alokasi untuk dana darurat?',
+                        'Evaluasi pos pengeluaran terbesarku',
                     ],
-                    'contents' => $contents,
-                    'generationConfig' => [
-                        'temperature' => 0.7,
-                        'maxOutputTokens' => 1500,
-                    ],
-                ]);
-
-                if ($response->successful()) {
-                    $candidates = $response->json('candidates');
-                    $replyText = $candidates[0]['content']['parts'][0]['text'] ?? null;
-
-                    if (! empty($replyText)) {
-                        return [
-                            'text' => trim($replyText),
-                            'suggestions' => [
-                                'Bagaimana simulasi skenario keuangan lainnya?',
-                                'Berapa persen alokasi untuk dana darurat?',
-                                'Evaluasi pos pengeluaran terbesarku',
-                            ],
-                        ];
-                    }
-                } else {
-                    Log::warning("Gemini Chat API ({$model}) returned non-200: ".$response->status().' - '.$response->body());
-                }
+                ];
             }
         } catch (\Throwable $e) {
             Log::error('Gemini Chat API Error: '.$e->getMessage());

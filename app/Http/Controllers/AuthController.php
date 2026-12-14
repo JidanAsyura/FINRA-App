@@ -3,15 +3,16 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
-use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Laravel\Socialite\Facades\Socialite;
+use Laravel\Socialite\Two\InvalidStateException;
 
 class AuthController extends Controller
 {
@@ -20,7 +21,9 @@ class AuthController extends Controller
      */
     public function showLogin(): View
     {
-        return view('auth.login');
+        return view('auth.login', [
+            'googleConfigured' => $this->isGoogleOAuthConfigured(),
+        ]);
     }
 
     /**
@@ -33,18 +36,34 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
-        $remember = $request->boolean('remember');
+        $email = Str::lower(trim($credentials['email']));
+        $throttleKey = Str::transliterate($email.'|'.$request->ip());
 
-        if (Auth::attempt($credentials, $remember)) {
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+
+            return back()->withErrors([
+                'email' => "Terlalu banyak percobaan masuk. Silakan coba lagi dalam {$seconds} detik.",
+            ])->onlyInput('email', 'remember');
+        }
+
+        $remember = $request->boolean('remember');
+        $attempted = Auth::attempt(['email' => $credentials['email'], 'password' => $credentials['password']], $remember)
+            || ($email !== $credentials['email'] && Auth::attempt(['email' => $email, 'password' => $credentials['password']], $remember));
+
+        if ($attempted) {
+            RateLimiter::clear($throttleKey);
             $request->session()->regenerate();
 
             return redirect()->intended(route('dashboard'))
                 ->with('success', 'Selamat datang kembali di FINRA!');
         }
 
+        RateLimiter::hit($throttleKey, 60);
+
         return back()->withErrors([
             'email' => 'Email atau kata sandi yang Anda masukkan tidak sesuai.',
-        ])->onlyInput('email');
+        ])->onlyInput('email', 'remember');
     }
 
     /**
@@ -52,7 +71,9 @@ class AuthController extends Controller
      */
     public function showRegister(): View
     {
-        return view('auth.register');
+        return view('auth.register', [
+            'googleConfigured' => $this->isGoogleOAuthConfigured(),
+        ]);
     }
 
     /**
@@ -60,6 +81,10 @@ class AuthController extends Controller
      */
     public function register(Request $request): RedirectResponse
     {
+        $request->merge([
+            'email' => Str::lower(trim($request->string('email')->toString())),
+        ]);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users'],
@@ -82,9 +107,22 @@ class AuthController extends Controller
     /**
      * Redirect to real Google OAuth Provider.
      */
-    public function redirectToGoogle(): RedirectResponse
+    public function redirectToGoogle(Request $request): RedirectResponse
     {
-        return Socialite::driver('google')->stateless()->redirect();
+        if (! $this->isGoogleOAuthConfigured()) {
+            return redirect()->route('login')
+                ->with('error', 'Login Google belum dikonfigurasi. Lengkapi GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET di file .env terlebih dahulu.');
+        }
+
+        if ($alignedUrl = $this->alignedLocalGoogleStartUrl($request)) {
+            return redirect()->away($alignedUrl);
+        }
+
+        return Socialite::driver('google')
+            ->with([
+                'prompt' => 'select_account',
+            ])
+            ->redirect();
     }
 
     /**
@@ -92,17 +130,12 @@ class AuthController extends Controller
      */
     public function handleGoogleCallback(Request $request): RedirectResponse
     {
-        $isConnectingGmail = session('connecting_gmail')
-            || $request->get('state') === 'connect_gmail'
-            || Auth::check()
-            || ($request->has('scope') && str_contains($request->get('scope'), 'gmail'));
-
-        session()->forget('connecting_gmail');
+        $isConnectingGmail = (bool) $request->session()->pull('connecting_gmail', false);
 
         if ($request->has('error')) {
             $errorDesc = $request->get('error_description') ?: $request->get('error');
 
-            if ($isConnectingGmail || Auth::check()) {
+            if ($isConnectingGmail && Auth::check()) {
                 return redirect()->route('transactions.email-import')
                     ->with('error', 'Otorisasi Gmail dibatalkan atau ditolak: '.$errorDesc);
             }
@@ -111,39 +144,82 @@ class AuthController extends Controller
                 ->with('error', 'Login Google dibatalkan atau ditolak: '.$errorDesc);
         }
 
-        try {
-            $googleUser = Socialite::driver('google')->stateless()->user();
+        if (! $this->isGoogleOAuthConfigured()) {
+            return redirect()->route($isConnectingGmail && Auth::check() ? 'transactions.email-import' : 'login')
+                ->with('error', 'Konfigurasi Google OAuth belum lengkap di server (.env).');
+        }
 
-            $user = User::where('google_id', $googleUser->getId())
-                ->orWhere('email', $googleUser->getEmail())
-                ->first();
+        try {
+            $googleUser = Socialite::driver('google')->user();
+            $email = $googleUser->getEmail();
+
+            if (empty($email)) {
+                return redirect()->route($isConnectingGmail && Auth::check() ? 'transactions.email-import' : 'login')
+                    ->with('error', 'Akun Google tidak memberikan alamat email yang valid.');
+            }
+
+            $normalizedEmail = Str::lower(trim($email));
 
             $tokenData = [
                 'google_id' => $googleUser->getId(),
-                'avatar' => $googleUser->getAvatar(),
             ];
 
-            if ($googleUser->token) {
+            if (! empty($googleUser->getAvatar())) {
+                $tokenData['avatar'] = $googleUser->getAvatar();
+            }
+            if (! empty($googleUser->token)) {
                 $tokenData['google_access_token'] = $googleUser->token;
             }
             if (! empty($googleUser->refreshToken)) {
                 $tokenData['google_refresh_token'] = $googleUser->refreshToken;
             }
             if (! empty($googleUser->expiresIn)) {
-                $tokenData['google_token_expires_at'] = Carbon::now()->addSeconds((int) $googleUser->expiresIn);
+                $tokenData['google_token_expires_at'] = now()->addSeconds((int) $googleUser->expiresIn);
             }
+
+            if ($isConnectingGmail && Auth::check()) {
+                $currentUser = Auth::user();
+                $gmailData = [
+                    'google_access_token' => $tokenData['google_access_token'] ?? $currentUser->google_access_token,
+                    'google_refresh_token' => $tokenData['google_refresh_token'] ?? $currentUser->google_refresh_token,
+                    'google_token_expires_at' => $tokenData['google_token_expires_at'] ?? $currentUser->google_token_expires_at,
+                    'gmail_sync_enabled' => true,
+                ];
+
+                $googleIdOwnerExists = User::where('google_id', $googleUser->getId())
+                    ->where('id', '!=', $currentUser->id)
+                    ->exists();
+
+                if (! $googleIdOwnerExists) {
+                    $gmailData['google_id'] = $googleUser->getId();
+                }
+
+                $currentUser->update($gmailData);
+
+                return redirect()->route('transactions.email-import')
+                    ->with('success', 'Akun Gmail Anda berhasil terhubung dengan izin baca mutasi!');
+            }
+
             if ($isConnectingGmail) {
                 $tokenData['gmail_sync_enabled'] = true;
             }
 
+            $user = User::where('google_id', $googleUser->getId())
+                ->orWhereRaw('LOWER(email) = ?', [$normalizedEmail])
+                ->first();
+
             if ($user) {
                 $user->update($tokenData);
             } else {
-                $tokenData['name'] = $googleUser->getName() ?? 'Pengguna Google';
-                $tokenData['email'] = $googleUser->getEmail();
-                $tokenData['password'] = Hash::make(Str::random(24));
+                $tokenData['name'] = $googleUser->getName() ?: Str::before($normalizedEmail, '@');
+                $tokenData['email'] = $normalizedEmail;
+                $tokenData['password'] = null;
 
                 $user = User::create($tokenData);
+            }
+
+            if (! $user->email_verified_at) {
+                $user->forceFill(['email_verified_at' => now()])->save();
             }
 
             Auth::login($user, true);
@@ -156,32 +232,19 @@ class AuthController extends Controller
 
             return redirect()->intended(route('dashboard'))
                 ->with('success', 'Berhasil masuk menggunakan akun Google Anda!');
+        } catch (InvalidStateException $e) {
+            Log::warning('Google OAuth InvalidStateException: '.$e->getMessage());
+
+            return redirect()->route($isConnectingGmail && Auth::check() ? 'transactions.email-import' : 'login')
+                ->with('error', 'Sesi login Google kedaluwarsa atau URL akses tidak cocok dengan GOOGLE_REDIRECT_URI ('.config('services.google.redirect').'). Silakan coba masuk lagi.');
         } catch (\Throwable $e) {
             Log::error('Google OAuth Error: '.$e->getMessage(), [
                 'exception' => $e,
             ]);
 
-            $detail = $e->getMessage();
+            $detail = $this->extractGoogleErrorDetail($e);
 
-            if (method_exists($e, 'getResponse') && $e->getResponse()) {
-                try {
-                    $body = (string) $e->getResponse()->getBody();
-                    $json = json_decode($body, true);
-                    if (! empty($json['error_description'])) {
-                        $detail = $json['error_description'];
-                    } elseif (! empty($json['error'])) {
-                        $detail = is_string($json['error']) ? $json['error'] : json_encode($json['error']);
-                    }
-                } catch (\Throwable) {
-                    // Fall back to original detail
-                }
-            }
-
-            if (empty($detail)) {
-                $detail = class_basename($e);
-            }
-
-            return redirect()->route('login')
+            return redirect()->route($isConnectingGmail && Auth::check() ? 'transactions.email-import' : 'login')
                 ->with('error', 'Gagal masuk dengan akun Google: '.$detail);
         }
     }
@@ -189,9 +252,14 @@ class AuthController extends Controller
     /**
      * Connect Gmail account with readonly permissions for automated transaction extraction.
      */
-    public function connectGmail(): RedirectResponse
+    public function connectGmail(Request $request): RedirectResponse
     {
-        session(['connecting_gmail' => true]);
+        if (! $this->isGoogleOAuthConfigured()) {
+            return redirect()->route('transactions.email-import')
+                ->with('error', 'Integrasi Gmail belum dikonfigurasi. Lengkapi GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET di file .env terlebih dahulu.');
+        }
+
+        $request->session()->put('connecting_gmail', true);
 
         return Socialite::driver('google')
             ->scopes([
@@ -203,53 +271,8 @@ class AuthController extends Controller
             ->with([
                 'access_type' => 'offline',
                 'prompt' => 'consent',
-                'state' => 'connect_gmail',
             ])
-            ->stateless()
             ->redirect();
-    }
-
-    /**
-     * Callback for Gmail connection.
-     */
-    public function handleGmailCallback(Request $request): RedirectResponse
-    {
-        if ($request->has('error')) {
-            return redirect()->route('transactions.email-import')
-                ->with('error', 'Otorisasi Gmail dibatalkan: '.$request->get('error_description', $request->get('error')));
-        }
-
-        try {
-            $googleUser = Socialite::driver('google')->stateless()->user();
-            $user = Auth::user();
-
-            if (! $user) {
-                $user = User::where('google_id', $googleUser->getId())
-                    ->orWhere('email', $googleUser->getEmail())
-                    ->first();
-
-                if ($user) {
-                    Auth::login($user);
-                }
-            }
-
-            if ($user) {
-                $user->update([
-                    'google_access_token' => $googleUser->token,
-                    'google_refresh_token' => $googleUser->refreshToken ?: $user->google_refresh_token,
-                    'google_token_expires_at' => $googleUser->expiresIn ? Carbon::now()->addSeconds((int) $googleUser->expiresIn) : null,
-                    'gmail_sync_enabled' => true,
-                ]);
-            }
-
-            return redirect()->route('transactions.email-import')
-                ->with('success', 'Akun Gmail Anda berhasil terhubung! Anda sekarang dapat menarik email mutasi secara otomatis.');
-        } catch (\Throwable $e) {
-            Log::error('Gmail Connect Error: '.$e->getMessage());
-
-            return redirect()->route('transactions.email-import')
-                ->with('error', 'Gagal menghubungkan Gmail: '.$e->getMessage());
-        }
     }
 
     /**
@@ -263,5 +286,68 @@ class AuthController extends Controller
 
         return redirect()->route('login')
             ->with('success', 'Anda telah berhasil keluar.');
+    }
+
+    /**
+     * Align local host (127.0.0.1 vs localhost) with the configured Google redirect origin
+     * so the OAuth state session cookie matches the callback host.
+     */
+    protected function alignedLocalGoogleStartUrl(Request $request): ?string
+    {
+        $redirectUri = (string) config('services.google.redirect');
+        $parts = parse_url($redirectUri);
+
+        if (! is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return null;
+        }
+
+        $callbackHost = strtolower($parts['host']);
+        $requestHost = strtolower($request->getHost());
+        $localHosts = ['localhost', '127.0.0.1'];
+
+        if (! in_array($callbackHost, $localHosts, true) || ! in_array($requestHost, $localHosts, true)) {
+            return null;
+        }
+
+        $callbackOrigin = $parts['scheme'].'://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '');
+
+        if (strtolower($request->getSchemeAndHttpHost()) === strtolower($callbackOrigin)) {
+            return null;
+        }
+
+        return $callbackOrigin.route('auth.google', [], false);
+    }
+
+    /**
+     * Determine whether Google OAuth credentials are configured.
+     */
+    protected function isGoogleOAuthConfigured(): bool
+    {
+        return filled(config('services.google.client_id'))
+            && filled(config('services.google.client_secret'));
+    }
+
+    /**
+     * Extract a readable error detail from an OAuth exception.
+     */
+    protected function extractGoogleErrorDetail(\Throwable $e): string
+    {
+        $detail = $e->getMessage();
+
+        if (method_exists($e, 'getResponse') && $e->getResponse()) {
+            try {
+                $body = (string) $e->getResponse()->getBody();
+                $json = json_decode($body, true);
+                if (! empty($json['error_description'])) {
+                    $detail = $json['error_description'];
+                } elseif (! empty($json['error'])) {
+                    $detail = is_string($json['error']) ? $json['error'] : json_encode($json['error']);
+                }
+            } catch (\Throwable) {
+                // Fall back to original detail
+            }
+        }
+
+        return empty($detail) ? class_basename($e) : $detail;
     }
 }

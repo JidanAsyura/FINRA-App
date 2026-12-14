@@ -4,11 +4,14 @@ namespace App\Services;
 
 use App\Models\TransactionCategory;
 use Carbon\Carbon;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class FinraEmailTransactionParserService
 {
+    public function __construct(
+        protected FinraGeminiService $geminiService,
+    ) {}
+
     /**
      * Parse raw email text/receipt and extract structured transaction details.
      *
@@ -20,8 +23,8 @@ class FinraEmailTransactionParserService
         $fullText = ($subject ? "Subjek: {$subject}\n" : '').($sender ? "Pengirim: {$sender}\n" : '').$cleanContent;
 
         // Try AI parser if Gemini API key exists
-        $geminiKey = env('GEMINI_API_KEY');
-        if (! empty($geminiKey)) {
+        $geminiKey = $this->geminiService->apiKey();
+        if ($geminiKey !== null) {
             $aiResult = $this->parseWithGemini($fullText, $geminiKey);
             if ($aiResult && ($aiResult['success'] ?? false) && ($aiResult['amount'] ?? 0) > 0) {
                 return $aiResult;
@@ -354,17 +357,7 @@ Teks Transaksi / Email:
 {$text}
 EOT;
 
-            $response = Http::withOptions([
-                'force_ip_resolve' => 'v4',
-                'connect_timeout' => 10,
-                'curl' => [
-                    CURLOPT_RESOLVE => [
-                        'generativelanguage.googleapis.com:443:172.217.114.4',
-                        'generativelanguage.googleapis.com:443:172.217.119.4',
-                        'generativelanguage.googleapis.com:443:172.217.112.4',
-                    ],
-                ],
-            ])->timeout(20)->post("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={$apiKey}", [
+            $result = $this->geminiService->generateContent([
                 'contents' => [
                     [
                         'parts' => [
@@ -376,12 +369,10 @@ EOT;
                     'temperature' => 0.1,
                     'maxOutputTokens' => 500,
                 ],
-            ]);
+            ], 20, 'Gemini Email Parse', $apiKey);
 
-            if ($response->successful()) {
-                $candidates = $response->json('candidates');
-                $rawOutput = $candidates[0]['content']['parts'][0]['text'] ?? '';
-                $cleanJson = trim(preg_replace('/^```(?:json)?\s*|\s*```$/i', '', trim($rawOutput)));
+            if ($result !== null) {
+                $cleanJson = trim(preg_replace('/^```(?:json)?\s*|\s*```$/i', '', $result['text']));
                 $data = json_decode($cleanJson, true);
 
                 if (is_array($data) && ! empty($data['amount'])) {

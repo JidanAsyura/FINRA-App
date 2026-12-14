@@ -14,9 +14,9 @@ Route::prefix('v1')->group(function () {
 
     // Public Authentication Endpoints
     Route::prefix('auth')->group(function () {
-        Route::post('/register', [ApiAuthController::class, 'register']);
-        Route::post('/login', [ApiAuthController::class, 'login']);
-        Route::post('/google', [ApiAuthController::class, 'googleLogin']);
+        Route::post('/register', [ApiAuthController::class, 'register'])->middleware('throttle:register');
+        Route::post('/login', [ApiAuthController::class, 'login'])->middleware('throttle:login');
+        Route::post('/google', [ApiAuthController::class, 'googleLogin'])->middleware('throttle:login');
     });
 
     // Protected FINRA REST API Endpoints (Requires Sanctum Bearer Token)
